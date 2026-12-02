@@ -1105,7 +1105,7 @@ atv-input-gate flags it in /run/user/<uid>/atv-input-blocked. Steam's pad
 is then removed from Android's /dev/input as well, and announced to Android
 again once Android TV is in front, so only Android stops reading it.
 """
-import glob, os, select, struct, subprocess, time
+import glob, os, re, select, struct, subprocess, time
 
 HOLD = 0.8
 EVENT = struct.Struct("llHHi")
@@ -1136,6 +1136,20 @@ def shell(*cmd, timeout=15):
     return subprocess.run(["/usr/bin/waydroid", "shell", "--", *cmd],
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, timeout=timeout, text=True)
+
+
+def max_volume():
+    """Android's media volume cuts the sound before PipeWire sees it (its
+    default 20 of 25 is about -8.5 dB), so Android TV played much quieter than
+    everything else. Keep it at max; the TV and Steam volume do the rest.
+    True once done, False while Android is still booting."""
+    out = shell("cmd", "media_session", "volume", "--stream", "3", "--get").stdout
+    m = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", out)
+    if not m:
+        return False
+    if m[1] != m[2]:
+        shell("cmd", "media_session", "volume", "--stream", "3", "--set", m[2])
+    return True
 
 
 def home():
@@ -1234,6 +1248,7 @@ seen = set()        # every event node seen so far
 was_up = None       # unknown until the first scan
 purges = []         # (when, paths)
 hidden = False      # Steam's pad is out of Android while another app is in front
+volume_ok = False   # Android's media volume set to max for this Android TV session
 next_scan = 0.0
 next_flag = 0.0
 next_sweep = 0.0
@@ -1243,6 +1258,13 @@ while True:
         next_sweep = now + SWEEP_EVERY
         if android_up():
             sweep(hidden)
+            if not volume_ok:
+                try:
+                    volume_ok = max_volume()
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        else:
+            volume_ok = False
     if now >= next_flag:
         next_flag = now + 0.2
         up_now = android_up()
