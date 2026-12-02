@@ -262,6 +262,11 @@ service, `atv-home-button`, that reads the same virtual pad and presses Home
 with `waydroid shell input keyevent 3`, only while the Android TV window is up.
 It needs no sudo rule.
 
+The same service sets Android's media volume to max once, the first time Android TV
+opens (marker: `/var/lib/waydroid/atv-volume-max-done`). Android's default (20 of 25)
+cuts the sound by about 8.5 dB before PipeWire sees it, which made Android TV much
+quieter than everything else. The TV and Steam volume stay the real controls.
+
 Still manual: adding `~/waydroid-tv.sh` to Steam as a non-Steam game.
 
 ### 7. AUR packages
