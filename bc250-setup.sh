@@ -1116,6 +1116,7 @@ PAD = "Microsoft X-Box 360 pad"
 # up; remove it then, and once more in case it was slow.
 PURGE_AFTER = (1.5, 5.0)
 BLOCK_FLAG = "/run/user/*/atv-input-blocked"
+VOLUME_DONE = "/var/lib/atv-home-button/media-volume-max"
 
 
 def name(path):
@@ -1141,7 +1142,8 @@ def shell(*cmd, timeout=15):
 def max_volume():
     """Android's media volume cuts the sound before PipeWire sees it (its
     default 20 of 25 is about -8.5 dB), so Android TV played much quieter than
-    everything else. Keep it at max; the TV and Steam volume do the rest.
+    everything else. Set it to max; the TV and Steam volume do the rest.
+    Runs once: Android remembers it, and VOLUME_DONE stops later runs.
     True once done, False while Android is still booting."""
     out = shell("cmd", "media_session", "volume", "--stream", "3", "--get").stdout
     m = re.search(r"volume is (\d+) in range \[\d+\.\.(\d+)\]", out)
@@ -1149,6 +1151,9 @@ def max_volume():
         return False
     if m[1] != m[2]:
         shell("cmd", "media_session", "volume", "--stream", "3", "--set", m[2])
+    # Android keeps the volume in its own settings, so this is needed only once.
+    os.makedirs(os.path.dirname(VOLUME_DONE), exist_ok=True)
+    open(VOLUME_DONE, "w").close()
     return True
 
 
@@ -1248,7 +1253,7 @@ seen = set()        # every event node seen so far
 was_up = None       # unknown until the first scan
 purges = []         # (when, paths)
 hidden = False      # Steam's pad is out of Android while another app is in front
-volume_ok = False   # Android's media volume set to max for this Android TV session
+volume_ok = os.path.exists(VOLUME_DONE)  # Android's media volume already set to max once
 next_scan = 0.0
 next_flag = 0.0
 next_sweep = 0.0
@@ -1263,8 +1268,6 @@ while True:
                     volume_ok = max_volume()
                 except (OSError, subprocess.SubprocessError):
                     pass
-        else:
-            volume_ok = False
     if now >= next_flag:
         next_flag = now + 0.2
         up_now = android_up()
