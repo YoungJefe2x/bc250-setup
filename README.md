@@ -57,7 +57,17 @@ The TV sleeps when the board powers off. Waking it and switching the input
 are manual — `cec-tv on`, `cec-tv off`, `cec-tv cycle` — or bound to the
 controller's guide button with component 4.
 
-There is deliberately no boot-time wake. It needs the display to answer EDID
+At boot, `cec-boot-claim.service` runs `cec-tv boot-claim` once: when the TV
+is on (showing another input or its own apps) it sends Image View On and
+Active Source, so the TV switches to this box. It waits up to 60 s for the
+address and otherwise skips quietly. It does not register on its own, so it
+never fights `bc250-cec` or `cec.service` for the logical address.
+
+If a unit on the box calls `cec-tv` with a command this script does not
+have (a hand-made CEC setup), installing or refreshing CEC leaves `cec-tv`
+and the CEC units untouched instead of overwriting them.
+
+It cannot wake a TV that was off at boot. That needs the display to answer EDID
 while it is in standby, and not every set does: the adapter is powered from
 the DisplayPort connector, so a full poweroff wipes the EDID it was holding,
 and on the next boot a silent display leaves the CEC physical address at
