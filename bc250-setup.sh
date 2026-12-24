@@ -268,7 +268,8 @@ cec_install() {
 #!/bin/sh
 # cec-tv — control the TV over HDMI-CEC
 # usage: cec-tv {register|on|off|cycle [secs]|status|monitor}
-#   (poweroff-standby is for cec-standby.service, not for typing)
+#   (poweroff-standby is for cec-standby.service, boot-claim for
+#    cec-boot-claim.service: not for typing)
 DEV=/dev/cec0
 OSD="CachyOS"
 
@@ -415,6 +416,37 @@ case "$1" in
         # Give the TV a moment to act before the board cuts power.
         sleep 2
         ;;
+    boot-claim)
+        # Run once by cec-boot-claim.service. When the TV is on (another input
+        # or its own apps), ask it to turn on and switch to this box. It cannot
+        # wake a TV that was off at boot: the adapter then serves its own EDID,
+        # the physical address stays f.f.f.f and nothing can be sent. In that
+        # case, or with no adapter, skip quietly. Never registers by itself:
+        # bc250-cec or cec.service owns the logical address, and a second
+        # registration would wipe theirs.
+        _n=0
+        while [ "$_n" -lt 60 ]; do
+            if [ -e "$DEV" ]; then
+                _pa=$(get_pa)
+                _mask=$(cec-ctl -d "$DEV" 2>/dev/null | awk '/Logical Address Mask/ {print $5; exit}')
+                case "$_pa" in
+                    ""|f.f.f.f) : ;;
+                    *) case "$_mask" in ""|0x0000) : ;; *) break ;; esac ;;
+                esac
+            fi
+            _n=$((_n + 1))
+            sleep 1
+        done
+        if [ "$_n" -ge 60 ]; then
+            echo "cec-tv: no CEC address 60 s after boot (TV off or unreachable): skipped"
+            exit 0
+        fi
+        # Let the link settle after registration before talking to the TV.
+        sleep 3
+        cec-ctl -d "$DEV" --to 0 --image-view-on >/dev/null 2>&1
+        cec-ctl -d "$DEV" --active-source phys-addr="$(get_pa)" >/dev/null 2>&1
+        echo "cec-tv: asked the TV to turn on and switch to $(get_pa)"
+        ;;
     status)  cec-ctl -d "$DEV" --to 0 --give-device-power-status ;;
     cycle)
         # Off, wait, on. The screen is dark for the middle part, so this is
@@ -458,6 +490,24 @@ WantedBy=multi-user.target
 UNIT
     fi
 
+    # Boot claim: once per boot, when the TV is reachable, turn it on and
+    # switch it to this box. Type=simple and no After= on bc250-cec on
+    # purpose: bc250-cec is ordered after graphical.target, so ordering after
+    # it from a unit wanted by a target would make a cycle, and a oneshot
+    # would hold up boot while it waits. cec-tv boot-claim waits for the
+    # address itself and exits 0 when there is none.
+    cat > /etc/systemd/system/cec-boot-claim.service << 'UNIT'
+[Unit]
+Description=HDMI-CEC: turn the TV on and switch it to this box at boot
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cec-tv boot-claim
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
     # Standby is its own unit, started as poweroff.target is reached rather
     # than hung off the boot unit's ExecStop. Three reasons that matters:
     #   - ExecStop runs while the rest of the system is still being torn down,
@@ -489,15 +539,17 @@ UNIT
     # leftover graphical.target.wants link rebuilds the ordering cycle that
     # makes systemd delete our start job -- the service then silently never
     # runs and the journal is empty. Clear every wants link first.
-    systemctl disable cec.service cec-standby.service cec-watch.service >/dev/null 2>&1 || true
+    systemctl disable cec.service cec-standby.service cec-watch.service cec-boot-claim.service >/dev/null 2>&1 || true
     rm -f /etc/systemd/system/*.target.wants/cec.service \
           /etc/systemd/system/*.target.wants/cec-standby.service \
+          /etc/systemd/system/*.target.wants/cec-boot-claim.service \
           /etc/systemd/system/*.target.wants/cec-watch.service
     systemctl daemon-reload
     if [ -e /etc/systemd/system/cec.service ]; then
         systemctl enable --now cec.service || warn "check: systemctl status cec.service"
     fi
     systemctl enable cec-standby.service || warn "could not enable cec-standby.service"
+    systemctl enable cec-boot-claim.service || warn "could not enable cec-boot-claim.service"
 
     if journalctl -b -q --no-pager 2>/dev/null | grep -q "ordering cycle.*cec.service"; then
         warn "This boot already hit an ordering cycle involving cec.service."
@@ -553,6 +605,7 @@ cec_test() {
         fi
         _sb=$(systemctl is-enabled cec-standby.service 2>/dev/null || echo missing)
         say "cec-standby.service (poweroff): $_sb"
+        say "cec-boot-claim.service (boot): $(systemctl is-enabled cec-boot-claim.service 2>/dev/null || echo missing)"
         case "$_sb" in
             enabled) : ;;
             *) warn "The standby unit is not enabled — the TV will not sleep on"
@@ -567,6 +620,7 @@ cec_test() {
         fi
         say "This boot's wake attempt:"
         journalctl -b -u cec.service --no-pager -q 2>/dev/null | tail -8 | sed 's/^/    /'
+        journalctl -b -u cec-boot-claim.service --no-pager -q 2>/dev/null | tail -3 | sed 's/^/    /'
         say "Last poweroff standby attempt:"
         journalctl -b -1 -u cec-standby.service --no-pager -q 2>/dev/null | tail -5 | sed 's/^/    /'
     else
@@ -592,9 +646,11 @@ cec_test() {
 cec_revert() {
     say "Removing HDMI-CEC TV control"
     systemctl disable --now cec.service cec-watch.service 2>/dev/null || true
-    systemctl disable cec-standby.service 2>/dev/null || true
+    systemctl disable cec-standby.service cec-boot-claim.service 2>/dev/null || true
     rm -f /etc/systemd/system/cec.service \
           /etc/systemd/system/cec-standby.service \
+          /etc/systemd/system/cec-boot-claim.service \
+          /etc/systemd/system/*.target.wants/cec-boot-claim.service \
           /etc/systemd/system/cec-watch.service \
           /etc/systemd/system/*.target.wants/cec.service \
           /etc/systemd/system/*.target.wants/cec-standby.service \
