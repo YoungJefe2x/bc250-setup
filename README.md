@@ -63,6 +63,10 @@ Active Source, so the TV switches to this box. It waits up to 60 s for the
 address and otherwise skips quietly. It does not register on its own, so it
 never fights `bc250-cec` or `cec.service` for the logical address.
 
+If a unit on the box calls `cec-tv` with a command this script does not
+have (a hand-made CEC setup), installing or refreshing CEC leaves `cec-tv`
+and the CEC units untouched instead of overwriting them.
+
 It cannot wake a TV that was off at boot. That needs the display to answer EDID
 while it is in standby, and not every set does: the adapter is powered from
 the DisplayPort connector, so a full poweroff wipes the EDID it was holding,

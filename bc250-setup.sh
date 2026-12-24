@@ -252,8 +252,31 @@ decky_loader_revert() {
 
 # =================================================================== CEC ====
 
+# A unit outside this script that calls cec-tv with a command our cec-tv does
+# not have means the box runs its own, hand-edited CEC setup. Rewriting
+# cec-tv would drop those commands and break that unit, so leave it alone.
+cec_foreign_setup() {
+    for _u in /etc/systemd/system/*.service; do
+        [ -f "$_u" ] || continue
+        for _cmd in $(sed -n 's#.*/usr/local/bin/cec-tv[[:space:]]\{1,\}\([A-Za-z0-9_-]*\).*#\1#p' "$_u"); do
+            case "$_cmd" in
+                register|on|off|cycle|status|monitor|poweroff-standby|boot-claim) : ;;
+                *) echo "$_u ($_cmd)"; return 0 ;;
+            esac
+        done
+    done
+    return 1
+}
+
 cec_install() {
     say "HDMI-CEC TV control"
+
+    if _foreign=$(cec_foreign_setup); then
+        warn "A custom HDMI-CEC setup is in place: $_foreign"
+        warn "It calls cec-tv commands this version does not have, so"
+        warn "cec-tv and the CEC units are left as they are."
+        return 0
+    fi
 
     if [ ! -e /dev/cec0 ]; then
         warn "/dev/cec0 does not exist."
